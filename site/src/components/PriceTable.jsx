@@ -1,9 +1,10 @@
-import { memo, useDeferredValue, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { gsap } from 'gsap';
 import { STR, t } from '../lib/strings.js';
 import { CAPS, mainRow, usd, fmtTokens, bandText, matchesQuery, providerName } from '../lib/format.js';
 import { priceOf, money } from '../lib/metrics.js';
 import { Seg } from './PriceChart.jsx';
+import { reduced, EASE, tweenText, numberOf } from '../lib/motion.js';
 import { Price, Detail } from './Detail.jsx';
 import Logo from './Logo.jsx';
 
@@ -45,6 +46,37 @@ function blendedIn(m, cur) {
   const r = mainRow(m);
   if (!r) return null;
   return priceOf(m, 'blended', cur === 'orig' ? r.currency : cur);
+}
+
+// The detail row opens and closes by height, both ways; its content stays mounted until it has closed.
+function DetailRow({ m, open, cur, lang, base }) {
+  const [mounted, setMounted] = useState(open);
+  const box = useRef(null);
+  useLayoutEffect(() => {
+    if (open) setMounted(true);
+  }, [open]);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || !mounted) return undefined;
+    if (open) {
+      if (reduced()) return undefined;
+      const tw = gsap.fromTo(el, { height: 0 }, { height: 'auto', duration: 0.45, ease: EASE, clearProps: 'height' });
+      return () => tw.kill();
+    }
+    if (reduced()) {
+      setMounted(false);
+      return undefined;
+    }
+    const tw = gsap.to(el, { height: 0, duration: 0.35, ease: EASE, onComplete: () => setMounted(false) });
+    return () => tw.kill();
+  }, [open, mounted]);
+  return (
+    <tr className="d" data-flip-id={`${m.key}#d`} hidden={!mounted}>
+      <td colSpan={7}>
+        <div className="dclip" ref={box}>{mounted ? <Detail m={m} cur={cur} lang={lang} base={base} /> : null}</div>
+      </td>
+    </tr>
+  );
 }
 
 const Row = memo(function Row({ m, lang, base, cur, isOpen, provider, max, onToggle }) {
@@ -89,12 +121,12 @@ const Row = memo(function Row({ m, lang, base, cur, isOpen, provider, max, onTog
           </span>
         </th>
         <td className="prov">{provider}</td>
-        <td className="num price"><Price row={r} field="input" m={m} cur={cur} lang={lang} /></td>
-        <td className="num price"><Price row={r} field="output" m={m} cur={cur} lang={lang} /></td>
+        <td className="num price" data-c={`${m.key}:i`}><Price row={r} field="input" m={m} cur={cur} lang={lang} /></td>
+        <td className="num price" data-c={`${m.key}:o`}><Price row={r} field="output" m={m} cur={cur} lang={lang} /></td>
         <td className="blend">
           {bl ? (
             <span className="blend__in">
-              <span className="blend__v price">{money(bl.v, cur === 'orig' ? r.currency : cur, bl.conv)}</span>
+              <span className="blend__v price" data-c={`${m.key}:b`}>{money(bl.v, cur === 'orig' ? r.currency : cur, bl.conv)}</span>
               <span className="blend__bar" aria-hidden="true">
                 <span style={{ width: `${w}%` }}>
                   <i className="pc__a" style={{ flexGrow: bl.a }} />
@@ -111,9 +143,7 @@ const Row = memo(function Row({ m, lang, base, cur, isOpen, provider, max, onTog
           <svg className="chev" viewBox="0 0 16 16" width="14" height="14"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </td>
       </tr>
-      <tr className="d" data-flip-id={`${m.key}#d`} hidden={!isOpen}>
-        <td colSpan={7}>{isOpen ? <Detail m={m} cur={cur} lang={lang} base={base} /> : null}</td>
-      </tr>
+      <DetailRow m={m} open={isOpen} cur={cur} lang={lang} base={base} />
     </>
   );
 });
@@ -122,7 +152,6 @@ export default function PriceTable({ lang, data, base, filters, update, open, se
   const S = STR[lang];
   const body = useRef(null);
   const flip = useRef(null);
-  const curFade = useRef(false);
   const q = useDeferredValue(filters.q);
   const region = useMemo(() => Object.fromEntries(data.providers.map((p) => [p.id, p.region])), [data]);
   const names = useMemo(() => Object.fromEntries(data.providers.map((p) => [p.id, providerName(p, lang)])), [data, lang]);
@@ -141,45 +170,103 @@ export default function PriceTable({ lang, data, base, filters, update, open, se
 
   const max = useMemo(() => Math.max(1e-9, ...list.map((m) => priceOf(m, 'blended', 'USD')?.v ?? 0)), [list]);
 
-  // Moment: when the order changes, rows on screen slide from their old place to the new one; rows that arrive
-  // from far off screen rise in a short way instead, so the table never goes blank mid-move.
+  // Every change to the list moves as one: rows that stay slide from their old place, rows that leave fade and fold
+  // away (a snapshot of them, laid over the table), rows that arrive rise in. Only rows on screen move; all DOM reads
+  // happen in one batch before and one batch after the change.
+  const sheet = useRef(null);
+  const ghosts = useRef(null);
+  const count = useRef(null);
   const rowsOf = () => [...body.current.querySelectorAll('tr.m, tr.d:not([hidden])')];
+  const snap = () => {
+    if (!body.current || reduced()) return;
+    const vh = window.innerHeight;
+    const sTop = sheet.current.getBoundingClientRect().top;
+    const width = body.current.parentElement.offsetWidth;
+    const rows = rowsOf().map((el) => {
+      const r = el.getBoundingClientRect();
+      const vis = r.bottom > -40 && r.top < vh + 40;
+      return { el, id: el.dataset.flipId, top: r.top - sTop, h: r.height, vis, cells: vis ? [...el.children].map((c) => c.offsetWidth) : null };
+    });
+    flip.current = { rows: new Map(rows.map((r) => [r.id, r])), width, n: numberOf(count.current?.textContent) };
+  };
+  const change = (patch) => {
+    snap();
+    update(patch);
+  };
   const setSort = (key) => {
-    if (body.current && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      flip.current = new Map(rowsOf().map((el) => [el.dataset.flipId, el.offsetTop]));
-    }
-    if (filters.sort !== key) update({ sort: key, dir: 'asc' });
-    else if (filters.dir === 'asc') update({ dir: 'desc' });
-    else update({ sort: '', dir: 'asc' });
+    if (filters.sort !== key) change({ sort: key, dir: 'asc' });
+    else if (filters.dir === 'asc') change({ dir: 'desc' });
+    else change({ sort: '', dir: 'asc' });
   };
   useLayoutEffect(() => {
-    if (!flip.current) return;
-    const tops = flip.current;
+    const prev = flip.current;
+    if (!prev) return;
     flip.current = null;
-    const h = window.innerHeight;
-    const t0 = body.current.getBoundingClientRect().top;
-    const lo = -t0 - 80;
-    const hi = -t0 + h;
-    rowsOf().forEach((el, i) => {
-      const y = el.offsetTop;
-      if (y < lo || y > hi) return;
-      const old = tops.get(el.dataset.flipId);
-      const dy = old === undefined ? null : old - y;
-      if (dy === 0) return;
-      if (dy !== null && Math.abs(dy) < h * 0.9) {
-        gsap.fromTo(el, { y: dy }, { y: 0, duration: 0.55, ease: 'power3.inOut', clearProps: 'transform' });
-      } else {
-        gsap.fromTo(el, { y: 28, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: 'power3.out', delay: 0.08 + Math.min(i, 12) * 0.025, clearProps: 'transform,opacity' });
-      }
+    const vh = window.innerHeight;
+    const sTop = sheet.current.getBoundingClientRect().top;
+    const now = rowsOf().map((el) => {
+      const r = el.getBoundingClientRect();
+      return { el, id: el.dataset.flipId, top: r.top - sTop, vis: r.bottom > -40 && r.top < vh + 40 };
     });
+    const here = new Set(now.map((r) => r.id));
+    let k = 0;
+    for (const r of now) {
+      if (!r.vis) continue;
+      const o = prev.rows.get(r.id);
+      const dy = o ? o.top - r.top : null;
+      if (dy === 0) continue;
+      if (dy !== null && Math.abs(dy) < vh) gsap.fromTo(r.el, { y: dy }, { y: 0, duration: 0.55, ease: EASE, clearProps: 'transform' });
+      else gsap.fromTo(r.el, { y: 16, opacity: 0.25 }, { y: 0, opacity: 1, duration: 0.45, ease: 'power3.out', delay: Math.min(k++, 12) * 0.018, clearProps: 'transform,opacity' });
+    }
+    // Leaving rows: a copy of each, at its old place, fades and folds up.
+    for (const o of prev.rows.values()) {
+      if (!o.vis || here.has(o.id) || !o.cells) continue;
+      const tbl = document.createElement('table');
+      tbl.className = 'ghost';
+      tbl.style.width = `${prev.width}px`;
+      tbl.style.top = `${o.top}px`;
+      const tb = document.createElement('tbody');
+      const tr = o.el.cloneNode(true);
+      tr.className = 'gone';
+      tr.removeAttribute('data-key');
+      tr.removeAttribute('data-flip-id');
+      tr.removeAttribute('tabindex');
+      [...tr.children].forEach((c, i) => {
+        c.style.width = `${o.cells[i]}px`;
+      });
+      tb.appendChild(tr);
+      tbl.appendChild(tb);
+      ghosts.current.appendChild(tbl);
+      gsap.to(tbl, { opacity: 0, scaleY: 0.5, y: -6, duration: 0.32, ease: 'power2.in', onComplete: () => tbl.remove() });
+    }
+    if (count.current && prev.n !== undefined) tweenText(count.current, prev.n, 0.5);
   }, [list]);
 
-  // Switching currency settles the price cells in, so the eye sees which numbers changed.
+  // Switching currency: every price on screen counts from its old number to its new one.
+  const curFrom = useRef(null);
+  const setCur = (v) => {
+    if (v === filters.cur) return;
+    if (!reduced() && body.current) {
+      const vh = window.innerHeight;
+      const m = new Map();
+      body.current.querySelectorAll('[data-c]').forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.bottom > 0 && r.top < vh) m.set(el.dataset.c, numberOf(el.textContent));
+      });
+      curFrom.current = m;
+    }
+    update({ cur: v });
+  };
   useLayoutEffect(() => {
-    if (!curFade.current) return;
-    curFade.current = false;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    gsap.fromTo(body.current.querySelectorAll('td.price, .blend__v, .dtable td.num'), { opacity: 0, y: 4 }, { opacity: 1, y: 0, duration: 0.35, ease: 'power2.out', stagger: { amount: 0.18 }, clearProps: 'all' });
+    const m = curFrom.current;
+    if (!m) return;
+    curFrom.current = null;
+    body.current.querySelectorAll('[data-c]').forEach((el) => {
+      const from = m.get(el.dataset.c);
+      if (from === undefined) return;
+      const t = el.querySelector('.conv') || el;
+      tweenText(t, from, 0.6);
+    });
   }, [filters.cur]);
 
   const toggle = (key) =>
@@ -208,16 +295,16 @@ export default function PriceTable({ lang, data, base, filters, update, open, se
         <div className="sect__head">
           <div>
             <h2 id="prices-h">{S.pricesH2}</h2>
-            <p className="sect__sub" aria-live="polite">{t(lang, 'shown', { n: list.length, t: data.models.length })} · {S.perM}</p>
+            <p className="sect__sub" aria-live="polite">
+              <span ref={count}>{list.length}</span>
+              {t(lang, 'shown', { n: '', t: data.models.length })} · {S.perM}
+            </p>
           </div>
           <Seg
             className="seg--cur"
             label={S.currency}
             value={filters.cur}
-            onChange={(v) => {
-              curFade.current = v !== filters.cur;
-              update({ cur: v });
-            }}
+            onChange={setCur}
             options={[['orig', S.curOrig], ['USD', 'USD'], ['CNY', 'CNY']]}
           />
         </div>
@@ -225,25 +312,25 @@ export default function PriceTable({ lang, data, base, filters, update, open, se
           <label className="tools__field">
             <span className="sr">{S.search}</span>
             <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="m20 20-3.5-3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
-            <input type="search" placeholder={S.search} autoComplete="off" spellCheck="false" value={filters.q} onChange={(e) => update({ q: e.target.value })} />
+            <input type="search" placeholder={S.search} autoComplete="off" spellCheck="false" value={filters.q} onChange={(e) => change({ q: e.target.value })} />
           </label>
-          <Seg label={S.region} value={filters.region} onChange={(v) => update({ region: v })} options={[['', S.regionAll], ['intl', S.regionIntl], ['cn', S.regionCn]]} />
+          <Seg label={S.region} value={filters.region} onChange={(v) => change({ region: v })} options={[['', S.regionAll], ['intl', S.regionIntl], ['cn', S.regionCn]]} />
           <div className="chips">
             {CAPS.map((k) => {
               const on = filters.caps.includes(k);
               return (
-                <button key={k} type="button" className="chip" aria-pressed={on} onClick={() => update({ caps: on ? filters.caps.filter((c) => c !== k) : [...filters.caps, k] })}>
+                <button key={k} type="button" className="chip" aria-pressed={on} onClick={() => change({ caps: on ? filters.caps.filter((c) => c !== k) : [...filters.caps, k] })}>
                   {S[k]}
                 </button>
               );
             })}
-            <button type="button" className="chip" aria-pressed={filters.legacy} onClick={() => update({ legacy: !filters.legacy })}>
+            <button type="button" className="chip" aria-pressed={filters.legacy} onClick={() => change({ legacy: !filters.legacy })}>
               {S.legacy}
             </button>
           </div>
           <label className="tools__sel">
             <span className="sr">{S.colProvider}</span>
-            <select value={filters.provider} onChange={(e) => update({ provider: e.target.value })}>
+            <select value={filters.provider} onChange={(e) => change({ provider: e.target.value })}>
               <option value="">{S.allProviders}</option>
               {data.providers.map((p) => (
                 <option key={p.id} value={p.id}>{names[p.id]}</option>
@@ -251,7 +338,8 @@ export default function PriceTable({ lang, data, base, filters, update, open, se
             </select>
           </label>
         </div>
-        <div className="sheet card" data-ui>
+        <div className="sheet card" data-ui ref={sheet}>
+          <div className="ghosts" ref={ghosts} aria-hidden="true" />
           <div className="scroller">
             <table>
               <caption className="sr">{`${S.pricesH2}, ${S.perM}`}</caption>

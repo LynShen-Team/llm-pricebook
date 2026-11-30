@@ -1,8 +1,9 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { gsap } from 'gsap';
 import { STR } from '../lib/strings.js';
 import { providerName, fmtTokens } from '../lib/format.js';
 import { isCurrent, priceOf, money, logScale } from '../lib/metrics.js';
+import { reduced, onFirstView } from '../lib/motion.js';
 import { Seg } from './PriceChart.jsx';
 import Logo from './Logo.jsx';
 
@@ -12,15 +13,41 @@ const pow = (lo, hi, base) => {
   return out;
 };
 
+// Beeswarm: marks that would overlap are moved sideways within their column, nearest free place first, so a pile
+// at one context size (1M tokens) spreads into a readable swarm. Deterministic; the y position never moves.
+// Worked out on a nominal 1000 x 440 plot with 27px marks; the offset is stored as a % of the plot width.
+function swarm(points, X, Y) {
+  const W = 1000;
+  const H = 440;
+  const D = 27;
+  const placed = [];
+  return points.map((p) => {
+    const x = (X(p.x) / 100) * W;
+    const y = (Y(p.y) / 100) * H;
+    let off = 0;
+    for (let k = 0; k < 40; k++) {
+      off = k === 0 ? 0 : (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 7;
+      const cx = x + off;
+      if (!placed.some((q) => (q.x - cx) ** 2 + (q.y - y) ** 2 < D * D)) break;
+    }
+    placed.push({ x: x + off, y });
+    return (off / W) * 100;
+  });
+}
+
 // Price against context window, both on log scales, one mark per current model (its maker's logo).
-// Moment: the first time the plot comes into view the marks settle into place, left to right.
+// Motion: the marks settle in once when the plot first comes into view; hovering lifts one mark, dims the rest and
+// the tooltip glides to it; the region switch sends the other marks back in a left-to-right wave.
 export default function Scatter({ lang, data, base, onReveal }) {
   const S = STR[lang];
   const id = useId();
   const cur = lang === 'zh' ? 'CNY' : 'USD';
   const [region, setRegion] = useState('');
   const [hover, setHover] = useState(null);
+  const [shown, setShown] = useState(null);
   const plot = useRef(null);
+  const tip = useRef(null);
+  const firstRegion = useRef(true);
   const names = useMemo(() => Object.fromEntries(data.providers.map((p) => [p.id, providerName(p, lang)])), [data, lang]);
   const regionOf = useMemo(() => Object.fromEntries(data.providers.map((p) => [p.id, p.region])), [data]);
 
@@ -30,7 +57,7 @@ export default function Scatter({ lang, data, base, onReveal }) {
         .filter((m) => isCurrent(m) && m.context_window)
         .map((m) => ({ m, p: priceOf(m, 'blended', cur) }))
         .filter((x) => x.p && x.p.v > 0)
-        .sort((a, b) => a.m.context_window - b.m.context_window),
+        .sort((a, b) => a.m.context_window - b.m.context_window || a.p.v - b.p.v),
     [data, cur],
   );
   const xs = pts.map((x) => x.m.context_window);
@@ -43,43 +70,54 @@ export default function Scatter({ lang, data, base, onReveal }) {
   const Y = logScale(y0, y1, 100, 0);
   const xt = pow(x0, x1, x1 / x0 > 1024 ? 4 : 2);
   const yt = pow(y0, y1, 10);
+  const dx = useMemo(() => swarm(pts.map(({ m, p }) => ({ x: m.context_window, y: p.v })), X, Y), [pts]); // eslint-disable-line react-hooks/exhaustive-deps
+  const posOf = (i) => ({ left: X(pts[i].m.context_window) + dx[i], top: Y(pts[i].p.v) });
 
+  // Entrance, once.
   useEffect(() => {
-    const el = plot.current;
-    if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) return undefined;
-    const marks = el.querySelectorAll('.sc__pt');
-    let armed = false;
-    let tl;
-    // Arm just before the plot enters (nothing visible changes), play once it is well in view.
-    const arm = new IntersectionObserver(
-      (e) => {
-        if (!e[0].isIntersecting || armed) return;
-        if (e[0].intersectionRatio > 0.05) return arm.disconnect();
-        armed = true;
-        gsap.set(marks, { opacity: 0, scale: 0.3 });
-        arm.disconnect();
-      },
-      { rootMargin: '0px 0px 25% 0px', threshold: [0, 0.05] },
-    );
-    const play = new IntersectionObserver(
-      (e) => {
-        if (!e[0].isIntersecting) return;
-        play.disconnect();
-        if (armed) tl = gsap.to(marks, { opacity: 1, scale: 1, duration: 0.55, ease: 'back.out(1.4)', stagger: { amount: 1.1 }, clearProps: 'opacity,transform' });
-      },
+    const marks = () => plot.current.querySelectorAll('.sc__pt');
+    return onFirstView(
+      plot.current,
+      () => gsap.set(marks(), { opacity: 0, scale: 0.3 }),
+      () => gsap.to(marks(), { opacity: (i, el) => (el.classList.contains('is-off') ? 0.12 : 1), scale: (i, el) => (el.classList.contains('is-off') ? 0.45 : 1), duration: 0.6, ease: 'back.out(1.4)', stagger: { amount: 1.1 } }),
       { threshold: 0.35 },
     );
-    arm.observe(el);
-    play.observe(el);
-    return () => {
-      arm.disconnect();
-      play.disconnect();
-      tl?.kill();
-      gsap.set(marks, { clearProps: 'opacity,transform' });
-    };
   }, []);
 
-  const h = hover !== null ? pts[hover] : null;
+  // Region switch: a wave across the plot, left to right.
+  useLayoutEffect(() => {
+    const els = [...plot.current.querySelectorAll('.sc__pt')];
+    const to = (el) => (el.classList.contains('is-off') ? { scale: 0.45, opacity: 0.12 } : { scale: 1, opacity: 1 });
+    if (firstRegion.current || reduced()) {
+      firstRegion.current = false;
+      if (reduced()) els.forEach((el) => gsap.set(el, to(el)));
+      return;
+    }
+    els.forEach((el, i) => {
+      const t = to(el);
+      gsap.to(el, { ...t, duration: 0.5, ease: t.scale === 1 ? 'back.out(1.6)' : 'power3.out', delay: (i / els.length) * 0.4, overwrite: 'auto' });
+    });
+  }, [region]);
+
+  // The tooltip glides from mark to mark and fades when the pointer leaves the plot.
+  useLayoutEffect(() => {
+    const el = tip.current;
+    if (!el) return;
+    if (hover === null) {
+      gsap.to(el, { opacity: 0, duration: 0.18, overwrite: 'auto' });
+      return;
+    }
+    const { left, top } = posOf(hover);
+    const side = { xPercent: left > 60 ? -100 : 0, x: left > 60 ? -18 : 18, yPercent: -50 };
+    if (reduced() || Number(el.style.opacity || 0) < 0.05) gsap.set(el, { left: `${left}%`, top: `${top}%`, ...side });
+    gsap.to(el, { left: `${left}%`, top: `${top}%`, ...side, opacity: 1, duration: reduced() ? 0 : 0.28, ease: 'power3.out', overwrite: 'auto' });
+  }, [hover]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const enter = (i) => {
+    setHover(i);
+    setShown(i);
+  };
+  const h = shown !== null ? pts[shown] : null;
   return (
     <section className="sect" id="compare" aria-labelledby={`${id}-h`}>
       <div className="wrap">
@@ -92,7 +130,7 @@ export default function Scatter({ lang, data, base, onReveal }) {
         </div>
         <div className="sc card" data-ui>
           <div className="sc__ylab" aria-hidden="true">{S.scY.replace('{c}', cur)}</div>
-          <div className={`sc__plot${hover !== null ? ' is-hover' : ''}`} ref={plot}>
+          <div className={`sc__plot${hover !== null ? ' is-hover' : ''}`} ref={plot} onMouseLeave={() => setHover(null)}>
             {yt.map((v) => (
               <span key={`y${v}`} className="sc__gy" style={{ top: `${Y(v)}%` }} aria-hidden="true">
                 <span>{money(v, cur)}</span>
@@ -105,36 +143,36 @@ export default function Scatter({ lang, data, base, onReveal }) {
             ))}
             {pts.map(({ m, p }, i) => {
               const off = region && regionOf[m.provider] !== region;
+              const { left, top } = posOf(i);
               return (
                 <button
                   key={m.key}
                   type="button"
                   className={`sc__pt${off ? ' is-off' : ''}${hover === i ? ' is-on' : ''}`}
-                  style={{ left: `${X(m.context_window)}%`, top: `${Y(p.v)}%` }}
+                  style={{ left: `${left}%`, top: `${top}%` }}
                   tabIndex={off ? -1 : 0}
                   aria-label={`${m.name}, ${names[m.provider]}: ${money(p.v, cur, p.conv)}, ${fmtTokens(m.context_window)}`}
-                  onMouseEnter={() => setHover(i)}
-                  onMouseLeave={() => setHover(null)}
-                  onFocus={() => setHover(i)}
+                  onMouseEnter={() => enter(i)}
+                  onFocus={() => enter(i)}
                   onBlur={() => setHover(null)}
                   onClick={() => onReveal(m)}
                 >
-                  <Logo id={m.provider} base={base} size={14} />
+                  <span className="sc__in">
+                    <Logo id={m.provider} base={base} size={14} />
+                  </span>
                 </button>
               );
             })}
-            {h ? (
-              <div
-                className={`tip${X(h.m.context_window) > 60 ? ' tip--left' : ''}${Y(h.p.v) < 30 ? ' tip--below' : ''}`}
-                style={{ left: `${X(h.m.context_window)}%`, top: `${Y(h.p.v)}%` }}
-                role="status"
-              >
-                <strong>{h.m.name}</strong>
-                <span className="tip__maker">{names[h.m.provider]}</span>
-                <span className="tip__row"><span>{S.mBlended}</span><b>{money(h.p.v, cur, h.p.conv)}</b></span>
-                <span className="tip__row"><span>{S.colContext}</span><b>{fmtTokens(h.m.context_window)}</b></span>
-              </div>
-            ) : null}
+            <div className="tip" ref={tip} role="status" style={{ opacity: 0 }}>
+              {h ? (
+                <>
+                  <strong>{h.m.name}</strong>
+                  <span className="tip__maker">{names[h.m.provider]}</span>
+                  <span className="tip__row"><span>{S.mBlended}</span><b>{money(h.p.v, cur, h.p.conv)}</b></span>
+                  <span className="tip__row"><span>{S.colContext}</span><b>{fmtTokens(h.m.context_window)}</b></span>
+                </>
+              ) : null}
+            </div>
           </div>
           <div className="sc__xlab" aria-hidden="true">{S.scX}</div>
         </div>

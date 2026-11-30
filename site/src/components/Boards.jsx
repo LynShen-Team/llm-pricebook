@@ -1,4 +1,6 @@
-import { useId, useMemo } from 'react';
+import { useEffect, useId, useMemo, useRef } from 'react';
+import { gsap } from 'gsap';
+import { onFirstView } from '../lib/motion.js';
 import { STR } from '../lib/strings.js';
 import { providerName, fmtTokens } from '../lib/format.js';
 import { boards, priceOf, money } from '../lib/metrics.js';
@@ -43,6 +45,18 @@ export default function Boards({ lang, data, base, platform = [], onReveal }) {
   const byKey = useMemo(() => new Map(data.models.map((m) => [m.key, m])), [data]);
   const names = useMemo(() => Object.fromEntries(data.providers.map((p) => [p.id, providerName(p, lang)])), [data, lang]);
   const b = useMemo(() => boards(data.models), [data]);
+  const grid = useRef(null);
+
+  // Entrance, once: the bars grow card by card, rank by rank.
+  useEffect(() => {
+    const bars = () => grid.current.querySelectorAll('.board__bar span');
+    return onFirstView(
+      grid.current,
+      () => gsap.set(bars(), { scaleX: 0, transformOrigin: '0% 50%' }),
+      () => gsap.to(bars(), { scaleX: 1, duration: 0.8, ease: 'expo.out', stagger: 0.045, clearProps: 'transform' }),
+      { threshold: 0.2 },
+    );
+  }, []);
 
   const priced = (keys) => {
     const list = keys.map((k) => byKey.get(k)).filter(Boolean).map((m) => ({ m, p: priceOf(m, 'blended', cur) }));
@@ -64,7 +78,7 @@ export default function Boards({ lang, data, base, platform = [], onReveal }) {
             <p className="sect__sub">{S.bdSub}</p>
           </div>
         </div>
-        <div className="boards">
+        <div className="boards" ref={grid}>
           <Board title={S.bdReasoning} sub={S.bdPriceSub}>{priced(b.reasoning)}</Board>
           <Board title={S.bdVision} sub={S.bdPriceSub}>{priced(b.vision)}</Board>
           <Board title={S.bdContext} sub={S.bdContextSub}>
