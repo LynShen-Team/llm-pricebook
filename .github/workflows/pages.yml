@@ -3,9 +3,6 @@ name: Pages
 on:
   push:
     branches: [main]
-  schedule:
-    # Daily rebuild just after 00:00 UTC: dated price changes take effect and the display exchange rate refreshes.
-    - cron: "10 0 * * *"
   workflow_dispatch:
 
 permissions:
@@ -29,6 +26,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node scripts/build.mjs --live-fx
+      - run: node scripts/moved.mjs
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

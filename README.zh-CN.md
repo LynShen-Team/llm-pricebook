@@ -1,5 +1,7 @@
 # 大模型官方 API 价格
 
+> **已迁移。** 本项目已并入 [AI 年鉴](https://github.com/LynShen-Team/ai-almanac)（`prices/` 目录），网站 https://lynshen-team.github.io/ai-almanac/prices/zh/ 。本仓库已归档，不再更新。
+
 收录 Anthropic、OpenAI、Google、xAI、Mistral、DeepSeek、阿里云（通义千问）、字节跳动（豆包）、智谱（GLM）、
 月之暗面（Kimi）、MiniMax、阶跃星辰等厂商的大模型官方 API 价格，以及云平台和路由平台（亚马逊 Bedrock、阿里云、腾讯云、
 OpenRouter、硅基流动等）的参考价，开放数据，每个价格都附来源。

@@ -1,5 +1,7 @@
 # LLM API Prices
 
+> **Moved.** This project is now part of [AI Almanac](https://github.com/LynShen-Team/ai-almanac) (`prices/`), site https://lynshen-team.github.io/ai-almanac/prices/ . This repository is archived and no longer updated.
+
 Official API prices of large language models from Anthropic, OpenAI, Google, xAI, Mistral, DeepSeek, Alibaba (Qwen),
 ByteDance (Doubao), Zhipu (GLM), Moonshot (Kimi), MiniMax, StepFun and more, plus reference prices from cloud platforms
 and API routers (Amazon Bedrock, Alibaba Cloud, Tencent Cloud, OpenRouter, SiliconFlow …), as an open dataset with a
