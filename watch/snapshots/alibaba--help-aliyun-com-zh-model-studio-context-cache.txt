@@ -1,4 +1,4 @@
-更新时间：2026-11-27 01:58:32
+更新时间：2026-11-30 08:37:12
 qwen4-max: Prompt Cache.
 显式缓存：需要主动开启的缓存模式。需要主动为指定内容创建缓存，以在有效期（5分钟）内实现确定性命中。除了输入 Token 计费，用于创建缓存的 Token 通常按输入 Token 标准单价的 125% 计费，后续命中通常仅需支付 10% 的费用，具体价格见如何计费。 qwen4-max 的显式缓存用法请参见 显式缓存（Qwen4）。
 隐式缓存：此为自动模式，无需额外配置，且无法关闭，适合追求便捷的通用场景。系统会自动识别请求内容的公共前缀并进行缓存，但缓存命中率不确定。对命中缓存的部分，通常按输入 Token 标准单价的 20% 计费，具体价格见如何计费。
@@ -25,7 +25,7 @@ qwen4-max: Prompt Cache.
 千问 Flash：qwen3.8-flash、qwen3.7-flash、qwen3.7-flash-2026-07-15、qwen3.6-flash、qwen3.5-flash、qwen-flash
 千问 Coder：qwen3-coder-flash
 千问 VL：qwen3-vl-plus
-Kimi：kimi-k2.6、kimi-k2.5、kimi-k2.7-code
+Kimi：kimi-k3.1-pro、kimi-k2.6、kimi-k2.5、kimi-k2.7-code
 GLM：glm-5.1
 # 以下为华北2（北京）地域的URL，调用时请将WorkspaceId替换为真实的业务空间ID，各地域的URL不同。
 base_url="https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
@@ -43,6 +43,7 @@ print("=" * 20)
 qwen4-max：显式缓存创建和命中价格不适用上述通用比例。 具体价格请参见百炼控制台。
 qwen3.8-max、qwen3.8-max-0902、qwen3.8-2.4t-a95b：创建缓存按标准输入单价的 125% 计费，但命中缓存的价格不是标准输入单价的 10%。
 qwen3.8-flash：创建缓存的价格不是标准输入单价的 125%，命中缓存的价格也不是标准输入单价的 10%，且不同地域的比例不同。
+kimi-k3.1-pro：缓存有效期可选 5min 或 1h。命中缓存按标准输入单价的 10% 计费；创建缓存 5min 按标准输入单价的 100% 计费，1h 按 200% 计费。
 使用qwen3-vl-plus模型创建缓存时，cache_control标记可放置在多模态内容或文本之后，其位置不影响缓存整个用户消息的效果。
 最小可缓存提示词长度为 1024Token。
 缓存采用从后向前的前缀匹配策略，系统会自动检查最近的 20 个 content 块。若待匹配内容与带有 cache_control 标记的消息之间间隔超过 20 个 content 块，则无法命中缓存。
@@ -147,10 +148,12 @@ HappyHorse-1.1-T2V
 Qwen3-TTS-Flash
 Cosyvoice-V3-Flash
 个人版上线、团队版降价；千问3.8-Max首发发尝鲜
-10 分钟在聊天系统中增加一个 AI 助手
-10分钟微调：让0.6B模型媲美235B模型
-用1%尺寸在特定领域达到大模型90%以上效果
-即刻拥有 DeepSeek-R1 满血版
+MiniMax-H3：一键部署，即刻创作
+通过计算巢快速部署 MiniMax H3 全模态视频创作环境
+Qwen-Audio-3.0-Realtime 端到端实时语音角色扮演
+即刻拥有 DeepSeek-V4-Pro
+轻松解锁专属 DeepSeek-V4-Pro
+Qwen4-Max：百万上下文，重塑专业生产力
 国内短信简单易用，安全可靠，秒级触达，全球覆盖200+国家和地区。
 提供一站式管理容器应用的 K8s 服务
 100%兼容MySQL、PostgreSQL，兼容Oracle，支持集中和分布式
@@ -181,7 +184,5 @@ Night Plan：3.8-Max/Flash 限时4折
 0 代码专业建站，无忧落地极速上线
 一句话做分析，99 元开启经营洞察
 覆盖90%+业务场景，专享组合折扣价
-千问 AI 双 11，好价好 AI
-Qwen4-Max 首发 Token Plan 低至5折，赢百万 AI 助力金
 2026 阿里云峰会
 4008013260

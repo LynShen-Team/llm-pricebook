@@ -1,4 +1,4 @@
-Updated at: 2026-11-27 07:02:58
+Updated at: 2026-11-30 09:59:13
 Some models support context caching (Explicit Cache and implicit cache). Input tokens that hit the cache and tokens used to create an Explicit Cache are billed at unit prices different from standard input (for example, Explicit Cache creation is billed at 125% of the standard input unit price, and cache hits are billed at 10%). The input unit prices in the price tables of this page do not include  …
 In the billing ranges, K indicates 1,000 and M indicates 1,000,000. For example, 128K means 128,000 tokens, 256K means 256,000 tokens, and 1M means 1,000,000 tokens.
 For example, a model has two billing ranges: 0 < Token ≤ 32K and 32K < Token ≤ 128K. If the input is 100K tokens, since the value falls in the second range (32K < 100K ≤ 128K), all tokens are billed at the unit price of the second tier.
